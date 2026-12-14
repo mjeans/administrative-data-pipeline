@@ -137,4 +137,42 @@ expect_schema_failure(
   "SCH-04 [service_events.mode] unexpected categorical values: Hybrid"
 )
 
-message("All schema-drift assertions passed.")
+# Synthetic reconciliation: corrupt two dates without removing source rows.
+dates_dir <- copy_fixture_dir()
+services <- read_fixture(dates_dir, "service_events.csv")
+outcomes <- read_fixture(dates_dir, "outcomes.csv")
+services$service_date[services$event_id == "E001"] <- "2026-01-20extra"
+outcomes$assessment_date[outcomes$assessment_id == "A003"] <- "2026-02-30"
+write_csv(services, file.path(dates_dir, "service_events.csv"))
+write_csv(outcomes, file.path(dates_dir, "outcomes.csv"))
+bad_dates <- run_validated_pipeline(dates_dir, tempfile("date-audit-"))
+stopifnot(
+  all(validated$reconciliation$received == c(15, 19, 14)),
+  all(validated$reconciliation$kept == c(9, 11, 8)),
+  all(validated$reconciliation$deduplicated == c(1, 1, 1)),
+  all(validated$reconciliation$quarantined == c(2, 0, 0)),
+  all(validated$reconciliation$other_exclusions == c(3, 7, 5)),
+  all(bad_dates$reconciliation$kept == c(9, 10, 7)),
+  all(bad_dates$reconciliation$quarantined == c(2, 1, 1)),
+  all(c("SVC-06", "OUT-07") %in% bad_dates$exclusion_log$rule_id)
+)
+
+# A bad key takes precedence over a bad date. Multiple blank keys are
+# individually counted, not deduplicated. Missing dates are quarantined too.
+services$event_id[1:2] <- c(NA, " ")
+services$event_id[5] <- "bad-key"
+services$service_date[6] <- NA
+outcomes$assessment_id[1:3] <- c("", NA, "wrong")
+outcomes$assessment_date[4] <- NA
+write_csv(services, file.path(dates_dir, "service_events.csv"))
+write_csv(outcomes, file.path(dates_dir, "outcomes.csv"))
+keys <- run_validated_pipeline(dates_dir, tempfile("key-audit-"))
+counts <- with(keys$exclusion_log, setNames(n_records, rule_id))
+stopifnot(
+  all(counts[c("SVC-05", "OUT-06")] == 3),
+  all(counts[c("SVC-06", "OUT-07")] == 1),
+  all(keys$reconciliation$quarantined == c(2, 4, 4)),
+  all(keys$reconciliation$deduplicated == c(1, 1, 1))
+)
+
+message("All schema-drift and reconciliation assertions passed.")

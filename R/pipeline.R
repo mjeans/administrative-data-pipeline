@@ -11,9 +11,13 @@ parse_mixed_date <- function(x) {
   x <- trimws(as.character(x))
   result <- as.Date(rep(NA_character_, length(x)))
 
-  for (format in c("%Y-%m-%d", "%m/%d/%Y")) {
+  for (fmt in c("%Y-%m-%d", "%m/%d/%Y")) {
     unresolved <- is.na(result) & !is.na(x) & nzchar(x)
-    result[unresolved] <- as.Date(x[unresolved], format = format)
+    values <- x[unresolved]
+    parsed <- as.Date(values, format = fmt)
+    # as.Date can accept trailing text; require the complete source format.
+    parsed[is.na(parsed) | format(parsed, fmt) != values] <- as.Date(NA)
+    result[unresolved] <- parsed
   }
 
   result
@@ -188,9 +192,17 @@ run_pipeline <- function(
       )
     )
 
-  service_duplicate_n <- sum(
-    duplicated(services$event_id) & !is.na(services$event_id)
-  )
+  # Quarantine unusable keys and dates before selecting the first usable copy.
+  # A blank key must never collapse into a single NA "duplicate".
+  bad_service_key <- !grepl("^E[0-9]+$", services$event_id)
+  add_audit("service_events", "SVC-05", "Missing or invalid event key",
+            sum(bad_service_key))
+  services <- services[!bad_service_key, ]
+  add_audit("service_events", "SVC-06", "Missing or invalid service date",
+            sum(is.na(services$service_date)))
+  services <- filter(services, !is.na(service_date))
+
+  service_duplicate_n <- sum(duplicated(services$event_id))
   add_audit(
     "service_events",
     "SVC-01",
@@ -244,7 +256,7 @@ run_pipeline <- function(
     "service_events",
     "SVC-04",
     "Service preceded enrollment",
-    sum(before_enrollment, na.rm = TRUE)
+    sum(before_enrollment)
   )
 
   valid_services <- services_linked |>
@@ -283,10 +295,15 @@ run_pipeline <- function(
       )
     )
 
-  outcome_duplicate_n <- sum(
-    duplicated(outcomes$assessment_id) &
-      !is.na(outcomes$assessment_id)
-  )
+  bad_outcome_key <- !grepl("^A[0-9]+$", outcomes$assessment_id)
+  add_audit("outcomes", "OUT-06", "Missing or invalid assessment key",
+            sum(bad_outcome_key))
+  outcomes <- outcomes[!bad_outcome_key, ]
+  add_audit("outcomes", "OUT-07", "Missing or invalid assessment date",
+            sum(is.na(outcomes$assessment_date)))
+  outcomes <- filter(outcomes, !is.na(assessment_date))
+
+  outcome_duplicate_n <- sum(duplicated(outcomes$assessment_id))
   add_audit(
     "outcomes",
     "OUT-01",
@@ -341,7 +358,7 @@ run_pipeline <- function(
     "outcomes",
     "OUT-04",
     "Assessment preceded enrollment",
-    sum(outcome_before_enrollment, na.rm = TRUE)
+    sum(outcome_before_enrollment)
   )
 
   valid_outcomes <- outcomes_linked |>
@@ -380,8 +397,36 @@ run_pipeline <- function(
     ) |>
     arrange(site_id, participant_id)
 
-  exclusion_log <- bind_rows(audit_rows) |>
-    filter(n_records > 0)
+  dispositions <- bind_rows(audit_rows)
+  stopifnot(!anyNA(dispositions$n_records), !anyDuplicated(dispositions$rule_id))
+  exclusion_log <- filter(dispositions, n_records > 0)
+
+  # Reconcile source records, not people. OUT-05 is a valid but superseded
+  # assessment, distinct from a duplicate assessment ID.
+  reconciliation <- tibble(
+    source = c("enrollment", "service_events", "outcomes"),
+    received = c(nrow(enrollment_raw), nrow(service_raw), nrow(outcome_raw)),
+    kept = c(nrow(eligible), nrow(valid_services), nrow(latest_outcome))
+  ) |>
+    left_join(
+      dispositions |>
+        mutate(
+          duplicate = rule_id %in% c("ENR-02", "SVC-01", "OUT-01"),
+          quarantine = rule_id %in% c("ENR-01", "ENR-05", "SVC-05", "SVC-06",
+                                      "OUT-06", "OUT-07")
+        ) |>
+        group_by(source) |>
+        summarise(
+          deduplicated = sum(n_records[duplicate]),
+          quarantined = sum(n_records[quarantine]),
+          other_exclusions = sum(n_records[!duplicate & !quarantine]),
+          .groups = "drop"
+        ),
+      by = "source"
+    )
+  stopifnot(with(reconciliation,
+    all(received == kept + deduplicated + quarantined + other_exclusions)
+  ))
 
   qa_summary <- tibble(
     metric = c(
@@ -421,12 +466,14 @@ run_pipeline <- function(
     qa_summary,
     file.path(output_dir, "qa_summary.csv")
   )
+  write_csv(reconciliation, file.path(output_dir, "reconciliation.csv"))
 
   invisible(
     list(
       analytic_cohort = analytic_cohort,
       exclusion_log = exclusion_log,
-      qa_summary = qa_summary
+      qa_summary = qa_summary,
+      reconciliation = reconciliation
     )
   )
 }

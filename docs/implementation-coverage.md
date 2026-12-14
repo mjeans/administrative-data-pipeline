@@ -8,6 +8,7 @@ The two paths share a synthetic scenario and documented analytic rules. They are
 | Enrollment, service, outcome deduplication | Implemented and CI-tested | Implemented |
 | Site linkage and temporal eligibility | Implemented and CI-tested | Implemented |
 | Aggregate QA and exclusion logging | Implemented and CI-tested | Implemented |
+| Event-key and date quarantine before deduplication; per-source balance check | Regression-tested on synthetic faults | No equivalent reconciliation gate |
 | Latest valid outcome and person-level features | Implemented and CI-tested | Implemented |
 | Required-column contract with explicit schema failure IDs | Implemented and drift-tested | No equivalent contract wrapper |
 | Numeric/under-padded participant-ID recovery | Contract-normalized before analysis; drift-tested | Not covered by the new R recovery tests |

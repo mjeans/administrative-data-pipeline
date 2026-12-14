@@ -4,6 +4,8 @@ A reproducible pipeline for turning four inconsistent administrative extracts in
 
 The fixtures are synthetic and intentionally messy. They do not represent a client, organization, or participant.
 
+**[What happens when two dates break?](docs/expected-audit.md#source-reconciliation)** The R pipeline accounts for each source row before export. A test shows how a file error can mimic a drop in service use and follow-up.
+
 **Stata work sample:** [Enrollment spells and corrected service records](examples/stata-enrollment/README.md) · [Open the do-file](examples/stata-enrollment/stata_data_management_sample.do). This standalone example follows a corrected visit from the source record to the monthly count and shows when zero visits can be reported.
 
 ![Administrative data pipeline audit preview](assets/pipeline-audit-preview.svg)
@@ -90,6 +92,7 @@ The pipeline writes:
 - `outputs/analytic_cohort.csv`
 - `outputs/exclusion_log.csv`
 - `outputs/qa_summary.csv`
+- `outputs/reconciliation.csv` (R source-level counts by disposition)
 
 `result$schema_contract` also reports how many numeric or under-padded participant identifiers were safely recovered in each source during validation.
 
@@ -101,7 +104,7 @@ From the repository root:
 do "stata/00_master.do"
 ~~~
 
-The Stata workflow writes staged `.dta` files to `data/processed/` and equivalent audit outputs to `outputs/`.
+The Stata workflow writes staged `.dta` files to `data/processed/` and its own audit outputs to `outputs/`. See the [coverage matrix](docs/implementation-coverage.md) for differences from R.
 
 ## Quality philosophy
 
